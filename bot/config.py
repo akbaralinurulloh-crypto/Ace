@@ -43,15 +43,28 @@ def _path(value: str) -> Path:
 
 
 def _credentials(env: Mapping[str, str]) -> dict[str, Any]:
+    content = env.get("GOOGLE_CREDENTIALS_JSON", "").strip()
+    location = env.get("GOOGLE_CREDENTIALS_FILE", "").strip()
+    # Serverda kalit matni ba’zan «_FILE» o‘zgaruvchisiga qo‘yiladi.
+    if not content and location.startswith("{"):
+        content = location
+    # Xato matniga o‘zgaruvchi qiymati qo‘shilmaydi: unda kalit bo‘lishi mumkin.
+    # «from None» asl xato (va undagi qiymat) jurnalga tushmasligi uchun.
+    if not content:
+        try:
+            content = _path(location or "credentials.json").read_text(encoding="utf-8")
+        except (OSError, ValueError):
+            raise ConfigError(
+                "Google kaliti topilmadi. GOOGLE_CREDENTIALS_JSON ga kalit faylining "
+                "butun matnini qo‘ying."
+            ) from None
     try:
-        if env.get("GOOGLE_CREDENTIALS_JSON"):
-            return json.loads(env["GOOGLE_CREDENTIALS_JSON"])
-        path = _path(env.get("GOOGLE_CREDENTIALS_FILE") or "credentials.json")
-        return json.loads(path.read_text(encoding="utf-8"))
-    except FileNotFoundError as error:
-        raise ConfigError(f"Google kalit fayli topilmadi: {error.filename}") from error
-    except json.JSONDecodeError as error:
-        raise ConfigError("Google kaliti to‘g‘ri JSON emas.") from error
+        data = json.loads(content)
+    except json.JSONDecodeError:
+        raise ConfigError("Google kaliti to‘g‘ri JSON emas: butun fayl matni kerak.") from None
+    if not isinstance(data, dict):
+        raise ConfigError("Google kaliti to‘g‘ri JSON emas: butun fayl matni kerak.")
+    return data
 
 
 def load_config(env: Mapping[str, str] | None = None, *, need_bot: bool = True) -> Config:

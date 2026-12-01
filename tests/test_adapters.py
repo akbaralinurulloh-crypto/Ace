@@ -197,6 +197,18 @@ def test_bot_sheets_are_added_without_touching_existing_ones():
     existing.update.assert_not_called()
 
 
+def test_key_text_is_accepted_in_either_variable_and_never_echoed():
+    base = {"BOT_TOKEN": "t", "SPREADSHEET_ID": "x"}
+    for name in ("GOOGLE_CREDENTIALS_JSON", "GOOGLE_CREDENTIALS_FILE"):
+        assert load_config({**base, name: ' {"type": "x"} '}).credentials == {"type": "x"}
+    for value in ('{"private_key": "MAXFIY', "MAXFIY" * 200, '"private_key": "MAXFIY"'):
+        for name in ("GOOGLE_CREDENTIALS_JSON", "GOOGLE_CREDENTIALS_FILE"):
+            with pytest.raises(ConfigError) as error:
+                load_config({**base, name: value})
+            assert "MAXFIY" not in str(error.value)
+            assert error.value.__cause__ is None and error.value.__suppress_context__
+
+
 def test_config(tmp_path):
     key = tmp_path / "key.json"
     key.write_text("{}", encoding="utf-8")
