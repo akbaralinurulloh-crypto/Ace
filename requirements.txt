@@ -1,0 +1,12 @@
+aiogram==3.34.0
+gspread==6.2.1
+google-auth==2.63.1
+python-dotenv==1.2.4
+rapidocr==3.10.0
+onnxruntime==1.32.0
+opencv-python-headless==5.1.0.95
+pillow==13.0.0
+numpy==2.5.5
+
+# faqat testlar uchun
+pytest==9.2.0

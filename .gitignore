@@ -1,0 +1,12 @@
+.env
+.env.*
+!.env.example
+credentials*.json
+*service-account*.json
+muhtasham-reys-bot-*.json
+data/
+*.db
+.venv/
+__pycache__/
+.pytest_cache/
+.claude/

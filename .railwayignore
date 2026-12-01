@@ -1,0 +1,12 @@
+# Maxfiy fayllar va mahalliy ma’lumotlar Railway’ga yuklanmaydi.
+.env
+.env.*
+credentials*.json
+*service-account*.json
+muhtasham-reys-bot-*.json
+data/
+*.db
+.venv/
+__pycache__/
+.pytest_cache/
+tests/
