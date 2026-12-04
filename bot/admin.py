@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from datetime import date
 from decimal import Decimal
 
 from . import views
@@ -79,7 +80,7 @@ class AdminFlow:
             await self._reject(admin, app)
         elif action in ("retry", "force"):
             expected = FAILED if action == "retry" else DUPLICATE
-            if app.step != expected:
+            if app.step != expected or (action == "force" and app.duplicate_flight_id):
                 return "Ariza holati o‘zgargan."
             if action == "force":
                 app.allow_duplicate = True
@@ -87,6 +88,32 @@ class AdminFlow:
             await self._say(admin, f"Ariza #{app.id}: " + (
                 "✅ jadvalga yozildi." if written else "yozilmadi, tafsilot yuqorida."
             ))
+        elif action == "move":
+            if app.step != DUPLICATE or not app.duplicate_flight_id:
+                return "Ariza holati o‘zgargan."
+            app.move_from_flight_id = app.duplicate_flight_id
+            written = await self.flow.submit(app)
+            await self._say(admin, f"Ariza #{app.id}: " + (
+                "✅ oldingi sanadan olib yangi sanaga o‘tkazildi." if written
+                else "o‘tkazilmadi, tafsilot yuqorida."
+            ))
+        elif action == "keep_old":
+            if app.step != DUPLICATE or not app.duplicate_flight_id:
+                return "Ariza holati o‘zgargan."
+            old_date = (
+                format_date(date.fromisoformat(app.duplicate_flight_day))
+                if app.duplicate_flight_day else (app.duplicate_flight_route or "oldingi sana")
+            )
+            self.ctx.store.finish(app, CANCELLED)
+            await self._say(
+                admin,
+                f"🔒 Ariza #{app.id}: mijoz o‘z sanasida ({old_date}) qoldirildi, yangi sanaga kiritilmadi.",
+            )
+            await self.ctx.send(
+                app.chat_id,
+                f"ℹ️ Mijoz o‘z sanasida ({old_date}) qoldirildi va yangi sanaga kiritilmadi.",
+                MAIN_MENU,
+            )
         elif action == "push":
             if app.step != WAITING or admin_needs(app, await self.ctx.settings()):
                 return "Ariza holati o‘zgargan."
@@ -267,7 +294,18 @@ class AdminFlow:
         elif app.step == FAILED:
             rows = [[Button("🔄 Qayta yozish", views.acb(app, "retry"))]]
         elif app.step == DUPLICATE:
-            rows = [[Button("✅ Baribir yangi qator yozish", views.acb(app, "force"))]]
+            if app.duplicate_flight_id:
+                old_date = (
+                    format_date(date.fromisoformat(app.duplicate_flight_day))
+                    if app.duplicate_flight_day else (app.duplicate_flight_route or "oldingi sana")
+                )
+                lines.append(f"Oldingi ro‘yxatga olingan sana: {old_date} ({app.duplicate_flight_route})")
+                rows = [
+                    [Button("✅ Ha, bu sanaga o‘tkazilsin", views.acb(app, "move"))],
+                    [Button("🔒 Yo‘q, o‘z sanasida qolsin", views.acb(app, "keep_old"))],
+                ]
+            else:
+                rows = [[Button("✅ Baribir yangi qator yozish", views.acb(app, "force"))]]
         if app.step != WRITING:
             rows.append([Button("❌ Rad etish", views.acb(app, "reject"))])
         await self._say(admin, "\n".join(lines), Inline(rows) if rows else None)

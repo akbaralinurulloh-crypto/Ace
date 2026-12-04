@@ -50,6 +50,22 @@ class DuplicateRecord(Exception):
         self.numbers = numbers
 
 
+@dataclass(frozen=True)
+class ExistingRegistration:
+    flight_id: str
+    flight_title: str
+    flight_date: date | None
+    flight_route: str
+    numbers: list[str]
+    rows: list[int]
+
+
+class DuplicateOtherFlight(Exception):
+    def __init__(self, existing: ExistingRegistration):
+        super().__init__("duplicate_other_flight")
+        self.existing = existing
+
+
 class FlightUnavailable(Exception):
     """Reys varag‘i topilmadi, sanasi o‘zgargan yoki o‘tgan."""
 
@@ -491,6 +507,40 @@ def _find_duplicates(tab: FlightTab, passport: str, phone: str | None) -> Duplic
     return found
 
 
+def _find_passport_in_other_tabs(workbook: Workbook, target_flight_id: str,
+                                 passport: str) -> ExistingRegistration | None:
+    target_key = passport_key(passport)
+    for tab in workbook.tabs:
+        if tab.info.id == target_flight_id:
+            continue
+        rows: list[int] = []
+        numbers: list[str] = []
+        flight_date = tab.date
+        for row_number, row in tab.customers():
+            if passport_key(row.get("passport_no")) == target_key:
+                rows.append(row_number)
+                numbers.append(_label(row_number, row))
+                if flight_date is None:
+                    flight_date = _date_in(row.get("flight_date"))
+        if rows:
+            return ExistingRegistration(
+                tab.info.id, tab.info.title, flight_date, tab.route, numbers, rows,
+            )
+    return None
+
+
+def _clear_row_cells(tab: FlightTab, row: int) -> list[tuple[int, int, Any]]:
+    """Qatordagi formulasiz kataklarni tozalaydi, formulalarga tegmaydi."""
+    cells: list[tuple[int, int, Any]] = []
+    for key in (*INPUT_COLUMNS, *CALCULATED_COLUMNS):
+        if key not in tab.index or _is_formula(tab.formula(row, key)):
+            continue
+        column = tab.index[key]
+        if _text(tab.value(row, key)) or _text(tab.formula(row, key)):
+            cells.append((row, column, ""))
+    return cells
+
+
 def _list_values(grid: list[list[Any]], column: int) -> list[str]:
     """Ro‘yxatni o‘qiydi: uch bo‘sh katakdan keyingi izohlar kirmaydi."""
     values: list[str] = []
@@ -708,10 +758,12 @@ class SheetsRepository:
 
     def write_customer(self, record: CustomerRecord, today: date, *,
                        attempted_row: int | None = None, allow_duplicate: bool = False,
+                       move_from_flight_id: str | None = None,
                        on_attempt: Callable[[int], None] = lambda row: None) -> WriteResult:
         """Bo‘sh qatorga yozadi va qayta o‘qib tekshiradi."""
         with self._write_lock:
-            tab = self._tab(self.workbook(fresh=True), record.flight_id)
+            workbook = self.workbook(fresh=True)
+            tab = self._tab(workbook, record.flight_id)
             if tab is None:
                 raise FlightUnavailable
             if tab.problem:
@@ -720,7 +772,11 @@ class SheetsRepository:
             if attempted_row is not None:
                 written = self._already_written(tab, record, attempted_row, allow_duplicate)
                 if written is not None:
-                    return self._verify(tab, written, record)
+                    result = self._verify(tab, written, record)
+                    if move_from_flight_id:
+                        self._clear_passport_in_tab(workbook, move_from_flight_id, record.passport_no)
+                        self.forget_cache()
+                    return result
 
             if tab.date != record.flight_date or tab.date < today:
                 raise FlightUnavailable
@@ -731,6 +787,10 @@ class SheetsRepository:
             duplicates = _find_duplicates(tab, record.passport_no, record.phone)
             if duplicates.passport and not allow_duplicate:
                 raise DuplicateRecord(duplicates.passport)
+            if not allow_duplicate and not move_from_flight_id:
+                other = _find_passport_in_other_tabs(workbook, record.flight_id, record.passport_no)
+                if other is not None:
+                    raise DuplicateOtherFlight(other)
 
             cells = self._plan(tab, row, record)
             on_attempt(row)
@@ -742,9 +802,22 @@ class SheetsRepository:
                     f"«{tab.info.title}», {row}-qator: yozishdan keyin sarlavhalar o‘zgargan."
                 )
             result = self._verify(after, row, record)
+            if move_from_flight_id:
+                self._clear_passport_in_tab(workbook, move_from_flight_id, record.passport_no)
             result.phone_duplicates = duplicates.phone
             self.forget_cache()
             return result
+
+    def _clear_passport_in_tab(self, workbook: Workbook, flight_id: str, passport: str) -> None:
+        old_tab = self._tab(workbook, flight_id)
+        if old_tab is None:
+            return
+        target_key = passport_key(passport)
+        for row_number, row_data in old_tab.customers():
+            if passport_key(row_data.get("passport_no")) == target_key:
+                cells = _clear_row_cells(old_tab, row_number)
+                if cells:
+                    self.backend.write_cells(old_tab.info.title, cells)
 
     def _read_tab(self, title: str) -> tuple[list[list[Any]], list[list[Any]]]:
         return self.backend.read([title])[0], self.backend.read([title], formulas=True)[0]

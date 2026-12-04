@@ -86,7 +86,8 @@ class FakeBackend:
             while len(grid[row - 1]) <= column:
                 grid[row - 1].append("")
             assert not isinstance(grid[row - 1][column], Formula), "formula ustidan yozildi"
-            assert grid[row - 1][column] == "" or self._name(title, column) == "№", "ustidan yozildi"
+            if value != "":
+                assert grid[row - 1][column] == "" or self._name(title, column) == "№", "ustidan yozildi"
             name = self._name(title, column)
             self.written_cells.append((title, row, name))
             grid[row - 1][column] = "boshqa" if name == self.corrupt_column else value

@@ -276,6 +276,75 @@ def test_forced_duplicate_with_lost_response_is_written_exactly_once():
     run(scenario())
 
 
+def test_duplicate_on_other_flight_asks_and_moves_when_approved():
+    async def scenario():
+        backend = FakeBackend()
+        backend.add_flight("111", "Toshkent - Madina", "15.04.2027")
+        backend.add_flight("222", "Toshkent - Makka", "20.04.2027")
+        world = World(backend=backend)
+        await register(world, CLIENT, flight="Madina")
+        assert len(backend.rows("REYS 111")) == 1
+
+        await world.to_summary(OTHER, flight="Makka")
+        app_id = world.store.current(OTHER.id).id
+        await world.press(OTHER, "Tasdiqlash")
+        assert world.step(OTHER) == "duplicate_review"
+        assert len(backend.rows("REYS 111")) == 1 and len(backend.rows("REYS 222")) == 0
+        assert world.said(ADMIN, "15.04.2027")
+        assert world.said(ADMIN, "O‘sha sanada qolsinmi yoki 20.04.2027 sanasiga o‘tkazilsinmi?")
+        assert world.said(OTHER, "15.04.2027")
+
+        await world.press(ADMIN, "Ha, bu sanaga o‘tkazilsin")
+        assert len(backend.rows("REYS 111")) == 0
+        assert len(backend.rows("REYS 222")) == 1
+        assert world.store.get(app_id).step == "done"
+        assert world.said(OTHER, SUCCESS) and world.said(OTHER, "o‘tkazildi")
+        assert world.said(ADMIN, "o‘tkazildi")
+
+    run(scenario())
+
+
+def test_duplicate_on_other_flight_keeps_old_when_declined():
+    async def scenario():
+        backend = FakeBackend()
+        backend.add_flight("111", "Toshkent - Madina", "15.04.2027")
+        backend.add_flight("222", "Toshkent - Makka", "20.04.2027")
+        world = World(backend=backend)
+        await register(world, CLIENT, flight="Madina")
+
+        await world.to_summary(OTHER, flight="Makka")
+        app_id = world.store.current(OTHER.id).id
+        await world.press(OTHER, "Tasdiqlash")
+        assert world.step(OTHER) == "duplicate_review"
+
+        await world.press(ADMIN, "Yo‘q, o‘z sanasida qolsin")
+        assert len(backend.rows("REYS 111")) == 1 and len(backend.rows("REYS 222")) == 0
+        assert world.store.get(app_id).step == "cancelled"
+        assert world.said(ADMIN, "o‘z sanasida (15.04.2027) qoldirildi")
+        assert world.said(OTHER, "o‘z sanasida (15.04.2027) qoldirildi")
+
+    run(scenario())
+
+
+def test_move_with_lost_response_retries_cleanly_without_duplicating():
+    async def scenario():
+        backend = FakeBackend()
+        backend.add_flight("111", "Toshkent - Madina", "15.04.2027")
+        backend.add_flight("222", "Toshkent - Makka", "20.04.2027")
+        world = World(backend=backend)
+        await register(world, CLIENT, flight="Madina")
+        await register(world, OTHER, flight="Makka")
+
+        world.backend.lose_response = True
+        await world.press(ADMIN, "Ha, bu sanaga o‘tkazilsin")
+        assert world.step(OTHER) == "failed"
+        await world.press(ADMIN, "Qayta yozish")
+        assert len(backend.rows("REYS 111")) == 0
+        assert len(backend.rows("REYS 222")) == 1
+
+    run(scenario())
+
+
 def test_same_phone_other_passport_is_written_with_warning():
     async def scenario():
         world = World()

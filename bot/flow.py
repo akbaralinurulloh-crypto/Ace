@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Awaitable, Callable
+from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 
 from . import views
@@ -17,7 +18,8 @@ from .formats import (
     normalize_passport_no, normalize_phone, parse_birth_date, parse_money,
 )
 from .sheets import (
-    CustomerRecord, DuplicateRecord, FlightUnavailable, NoSeats, Settings, SheetsError,
+    CustomerRecord, DuplicateOtherFlight, DuplicateRecord, ExistingRegistration,
+    FlightUnavailable, NoSeats, Settings, SheetsError,
 )
 from .storage import CANCELLED, DONE, PASSPORT_FIELDS, Application
 from .ui import BTN_CANCEL, MAIN_MENU, PHONE_MENU, Button, Inline
@@ -454,10 +456,13 @@ class RegistrationFlow:
             result = await self.ctx.run(
                 self.ctx.repo.write_customer, record, self.ctx.today(),
                 attempted_row=app.attempted_row, allow_duplicate=app.allow_duplicate,
-                on_attempt=remember,
+                move_from_flight_id=app.move_from_flight_id, on_attempt=remember,
             )
         except DuplicateRecord as duplicate:
             await self._on_duplicate(app, duplicate.numbers)
+            return False
+        except DuplicateOtherFlight as duplicate:
+            await self._on_duplicate_other(app, duplicate.existing)
             return False
         except FlightUnavailable as error:
             await self._on_flight_gone(app, isinstance(error, NoSeats))
@@ -488,13 +493,41 @@ class RegistrationFlow:
             MAIN_MENU,
         )
 
+    async def _on_duplicate_other(self, app: Application, existing: ExistingRegistration) -> None:
+        app.step = DUPLICATE
+        app.duplicate_flight_id = existing.flight_id
+        app.duplicate_flight_day = existing.flight_date.isoformat() if existing.flight_date else None
+        app.duplicate_flight_route = existing.flight_route or existing.flight_title
+        self.ctx.store.save(app)
+        old_date = format_date(existing.flight_date) if existing.flight_date else existing.flight_title
+        new_date = format_date(app.flight_date) if app.flight_date else (app.flight_route or "")
+        found = ", ".join(existing.numbers)
+        await self.ctx.notify_admins(
+            f"⚠️ Takroriy ariza #{app.id}: {app.first_name} {app.last_name} ({app.passport_no})\n"
+            f"Bu mijoz {old_date} sanasiga ({app.duplicate_flight_route}, № {found}) ro‘yxatga olingan.\n"
+            f"O‘sha sanada qolsinmi yoki {new_date} sanasiga o‘tkazilsinmi?",
+            Inline([
+                [Button("✅ Ha, bu sanaga o‘tkazilsin", views.acb(app, "move"))],
+                [Button("🔒 Yo‘q, o‘z sanasida qolsin", views.acb(app, "keep_old"))],
+                [Button("👁 Ko‘rish", views.acb(app, "view"))],
+            ]),
+        )
+        await self._say(
+            app,
+            f"⚠️ Bu mijoz {old_date} sanasiga ({app.duplicate_flight_route}, № {found}) "
+            "allaqachon ro‘yxatga olingan. Yangi yozuv kiritilmadi.\n"
+            f"O‘sha sanada qolishi yoki {new_date} sanasiga o‘tkazilishi uchun "
+            "ariza administratorga yuborildi.",
+            MAIN_MENU,
+        )
+
     async def _on_flight_gone(self, app: Application, full: bool) -> None:
         reason = "Tanlangan reysda joy qolmadi" if full else "Tanlangan reys endi mavjud emas"
         route = f"{app.flight_route} → {format_date(app.flight_date)}"
         app.flight_id = app.flight_route = app.flight_day = app.price_text = None
         app.overpay_ok = None
         app.attempted_row = None
-        app.allow_duplicate = False
+        app.clear_duplicate()
         app.reset_commission()
         touch(app)
         app.step = "flight"
@@ -564,6 +597,13 @@ class RegistrationFlow:
             admin.append(f"⚠️ Shu telefon va reys bo‘yicha boshqa yozuv: № {', '.join(result.phone_duplicates)}")
         if app.allow_duplicate:
             admin.append("⚠️ Takroriy ariza administrator ruxsati bilan yangi qatorga yozildi.")
+        if app.move_from_flight_id:
+            old_date = (
+                format_date(date.fromisoformat(app.duplicate_flight_day))
+                if app.duplicate_flight_day else (app.duplicate_flight_route or "oldingi sana")
+            )
+            lines.append(f"🔄 Mijoz {old_date} sanasidan olib ushbu sanaga o‘tkazildi.")
+            admin.append(f"🔄 Mijoz {old_date} sanasidan olib yangi sanaga o‘tkazildi.")
         app.sheet_number = result.number
         self.ctx.store.finish(app, DONE)
         # Avval administrator: mijozga xabar yetmasa ham yozuv haqida bilsin.
@@ -607,7 +647,7 @@ class RegistrationFlow:
             await self._say(app, "Qaysi ma’lumotni tuzatasiz?", views.passport_edit_keyboard(app))
         elif action == "retake" and step in ("passport_review", "passport_photo", "edit_menu", *PASSPORT_INPUTS):
             app.clear_passport()
-            app.allow_duplicate = False
+            app.clear_duplicate()
             touch(app)
             await self.ask_photo(app)
         elif action == "manual" and step == "passport_photo" and app.ocr_failures >= 2:

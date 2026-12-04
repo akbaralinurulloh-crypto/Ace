@@ -63,6 +63,10 @@ class Application:
     attempted_row: int | None = None  # yozishga urinilgan jadval qatori
     sheet_number: str | None = None
     allow_duplicate: bool = False
+    duplicate_flight_id: str | None = None
+    duplicate_flight_day: str | None = None
+    duplicate_flight_route: str | None = None
+    move_from_flight_id: str | None = None
 
     # Matnli qiymatlarning qulay ko‘rinishi ------------------------------------
 
@@ -115,6 +119,13 @@ class Application:
         self.source_type = self.source_name = None
         self.source_by_admin = False
         self.reset_commission()
+
+    def clear_duplicate(self) -> None:
+        self.allow_duplicate = False
+        self.duplicate_flight_id = None
+        self.duplicate_flight_day = None
+        self.duplicate_flight_route = None
+        self.move_from_flight_id = None
 
 
 _COLUMNS = ("id", "user_id", "chat_id", "step")
