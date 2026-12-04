@@ -216,6 +216,21 @@ class Store:
     def open_applications(self) -> list[Application]:
         return self._select("step NOT IN (?, ?)", CLOSED_STEPS)
 
+    def activity(self, since: float) -> tuple[dict[str, int], list[tuple], list[tuple]]:
+        """Ofis uchun shaxsiy ma’lumotsiz ko‘rinish: bosqichlar soni, oxirgi o‘zgarishlar, yopilganlar."""
+        with self._lock:
+            counts = dict(self._db.execute(
+                "SELECT step, COUNT(*) FROM applications GROUP BY step"
+            ).fetchall())
+            recent = self._db.execute(
+                "SELECT id, step, updated_at FROM applications ORDER BY updated_at DESC LIMIT 20"
+            ).fetchall()
+            closed = self._db.execute(
+                "SELECT step, updated_at FROM applications WHERE step IN (?, ?) AND updated_at >= ?",
+                (*CLOSED_STEPS, since),
+            ).fetchall()
+        return counts, recent, closed
+
     def finish(self, app: Application, step: str) -> None:
         """Arizani yopadi va shaxsiy ma’lumotlarni o‘chiradi."""
         clean = Application(app.id, app.user_id, app.chat_id, step, sheet_number=app.sheet_number)

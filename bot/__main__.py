@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import sys
 
 from aiogram import Bot
@@ -12,6 +13,7 @@ from .context import Context
 from .gsheets import GSpreadBackend
 from .logsafe import setup_logging
 from .ocr import PassportReader
+from .office import Office, office_settings, start_office
 from .service import BotService
 from .sheets import SheetsError, SheetsRepository
 from .storage import Store
@@ -28,6 +30,18 @@ async def _daily_purge(service: BotService, days: int) -> None:
         await asyncio.sleep(24 * 3600)
 
 
+async def _start_office(context: Context):
+    """Agentlar ofisi ulanishi ixtiyoriy: undagi xato botni to‘xtatmaydi."""
+    try:
+        settings = office_settings(os.environ)
+        if settings is None:
+            return None
+        return await start_office(Office(context.repo, context.store, context.today), settings)
+    except (ValueError, OSError) as error:
+        log.error("Ofis ulanishi yoqilmadi: %s", error)
+        return None
+
+
 async def main() -> None:
     setup_logging()
     config = load_config()
@@ -42,7 +56,7 @@ async def main() -> None:
     context = Context(repo=repo, store=store, messenger=TelegramMessenger(bot),
                       reader=reader, admin_ids=config.admin_ids)
     service = BotService(context)
-    purge = None
+    purge = office = None
     try:
         await bot.set_my_commands(COMMANDS)
         if not config.admin_ids:
@@ -57,9 +71,12 @@ async def main() -> None:
             await context.notify_admins("⚠️ Jadvalda muammolar:\n• " + "\n• ".join(problems))
         await service.recover()
         purge = asyncio.create_task(_daily_purge(service, config.draft_days))
+        office = await _start_office(context)
         log.info("Bot ishga tushdi.")
         await build_dispatcher(service).start_polling(bot)
     finally:
+        if office:
+            await office.cleanup()
         if purge:
             purge.cancel()
         await bot.session.close()
